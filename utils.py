@@ -49,19 +49,37 @@ def _display_detected_frames(conf, model, st_count, st_frame, image):
                    )
 
 
-@st.cache_resource
-def load_model(model_path):
-    """
-    Loads a YOLO object detection model from the specified model_path.
+from pathlib import Path
+from contextlib import nullcontext
+import torch
+from ultralytics import YOLO
 
-    Parameters:
-        model_path (str): The path to the YOLO model file.
-
-    Returns:
-        A YOLO object detection model.
+def load_model(model_path: str):
     """
-    model = YOLO(model_path)
-    return model
+    ✅ 最安全修复（PyTorch 2.6+ 默认 weights_only=True）：
+    - 不设置 weights_only=False
+    - 只 allowlist 报错提示里出现的类（最小权限）
+    """
+    model_path = str(Path(model_path))
+
+    # 这些都是当前报错链路里明确需要 allowlist 的类
+    from ultralytics.nn.tasks import DetectionModel
+    from torch.nn.modules.container import Sequential
+    from ultralytics.nn.modules import Conv   # ✅ 新增：这次报错就是它
+
+    ser = getattr(torch, "serialization", None)
+    allow = [DetectionModel, Sequential, Conv]
+
+    # 进程级 allowlist：确保 Ultralytics 内部 torch.load 都能识别这些类
+    if ser is not None and hasattr(ser, "add_safe_globals"):
+        ser.add_safe_globals(allow)
+
+    # 作用域最小：只对本次加载生效
+    ctx = ser.safe_globals(allow) if (ser is not None and hasattr(ser, "safe_globals")) else nullcontext()
+
+    with ctx:
+        return YOLO(model_path)
+
 
 
 def infer_uploaded_image(conf, model):
